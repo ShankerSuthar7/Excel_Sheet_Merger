@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Excel Selected Sheets Merger</title>
+<style>
+*{box-sizing:border-box}body{font-family:Arial,sans-serif;background:#f3f6fb;color:#172033;margin:0;padding:18px}
+.wrap{max-width:850px;margin:auto;background:white;padding:24px;border-radius:16px;box-shadow:0 8px 30px #16213e12}
+h1{font-size:25px;margin:0 0 8px}.muted{color:#64748b;line-height:1.5}
+.drop{border:2px dashed #9aa9bd;background:#f9fbff;border-radius:12px;text-align:center;padding:24px;margin:20px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:18px 0}
+.field label{display:block;font-weight:700;font-size:14px;margin-bottom:7px}
+select{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;font-size:15px}
+button{border:0;border-radius:9px;padding:12px 18px;font-weight:700;cursor:pointer;margin:4px 6px 4px 0}
+.primary{background:#2463eb;color:white}.secondary{background:#e8eef8;color:#1e355b}
+button:disabled{opacity:.45;cursor:not-allowed}
+.status{white-space:pre-wrap;line-height:1.5;background:#f1f5f9;border-radius:9px;padding:13px;margin-top:16px}
+.progress{height:8px;background:#e5eaf2;border-radius:20px;overflow:hidden;margin-top:12px}.bar{height:100%;width:0;background:#2463eb}
+.small{font-size:12px;color:#64748b;line-height:1.5;margin-top:16px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}.wrap{padding:18px}}
+</style></head>
+<body><main class="wrap">
+<h1>Excel Selected Sheets Merger</h1>
+<p class="muted">Workbook load karein, phir From aur To sheet select karke sirf us range ko ek Master sheet mein merge karein.</p>
+<div class="drop"><b>Select Excel workbook</b><br><span class="muted">.xlsx, .xls, .xlsm</span><br><input id="file" type="file" accept=".xlsx,.xls,.xlsm"></div>
+<div class="grid">
+ <div class="field"><label for="from">From Sheet (Start)</label><select id="from" disabled><option>Load workbook first</option></select></div>
+ <div class="field"><label for="to">To Sheet (End)</label><select id="to" disabled><option>Load workbook first</option></select></div>
+</div>
+<div class="grid">
+ <div class="field"><label>Sheet order</label><select id="order"><option value="date">Date order (DD.MM.YYYY)</option><option value="workbook">Original workbook order</option></select></div>
+ <div class="field"><label>Header option</label><select id="header"><option value="first">Keep header only from first selected sheet</option><option value="all">Keep every sheet's rows (including headers)</option></select></div>
+</div>
+<button class="primary" id="merge" disabled>Merge Selected Range</button><button class="secondary" id="reset">Reset</button>
+<div class="progress" id="progress" hidden><div class="bar" id="bar"></div></div>
+<div class="status" id="status">Choose a workbook to begin.</div>
+<p class="small"><b>Privacy:</b> workbook data is processed in your browser; this page does not upload it. The Excel library loads from a CDN, so internet is required when opening the page unless the library is saved locally. Selecting fewer sheets reduces merge/output work, but the workbook itself is still initially loaded into browser memory. Formatting, images, merged cells, and macros are not preserved.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let workbook=null, orderedNames=[];
+function dateKey(name){
+ const m=name.trim().match(/^(\d{1,2})[.\-_](\d{1,2})[.\-_](\d{2,4})$/);
+ if(!m)return null;
+ let d=+m[1],mo=+m[2],y=+m[3];if(y<100)y+=y>=50?1900:2000;
+ const dt=new Date(y,mo-1,d);
+ return dt.getFullYear()===y&&dt.getMonth()===mo-1&&dt.getDate()===d?dt.getTime():null;
+}
+function refreshNames(){
+ orderedNames=workbook.SheetNames.slice();
+ if($('order').value==='date'){
+  orderedNames.sort((a,b)=>{
+   const da=dateKey(a),db=dateKey(b);
+   if(da!==null&&db!==null)return da-db;
+   if(da!==null)return -1;if(db!==null)return 1;
+   return a.localeCompare(b,undefined,{numeric:true});
+  });
+ }
+ for(const id of ['from','to']){
+  const sel=$(id),old=sel.value;sel.innerHTML='';
+  orderedNames.forEach((n,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=n;sel.appendChild(o)});
+  sel.disabled=false;
+  if(old!==''&&Number(old)<orderedNames.length)sel.value=old;
+ }
+ if($('from').selectedIndex>$('to').selectedIndex)$('to').selectedIndex=$('from').selectedIndex;
+ $('merge').disabled=!workbook||!orderedNames.length;
+}
+$('order').addEventListener('change',()=>{if(workbook)refreshNames()});
+$('from').addEventListener('change',()=>{if(+$('to').value<+$('from').value)$('to').value=$('from').value});
+$('file').addEventListener('change',async()=>{
+ const f=$('file').files[0];if(!f)return;
+ $('status').textContent='Loading workbook and reading sheet names...';$('merge').disabled=true;
+ try{
+  if(typeof XLSX==='undefined')throw Error('Excel library did not load. Connect to internet and refresh this page.');
+  workbook=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:false});
+  refreshNames();
+  $('status').textContent=`Loaded: ${f.name}\nTotal sheets: ${orderedNames.length}\nSelect From and To sheet.`;
+ }catch(e){workbook=null;$('status').textContent='Error: '+e.message}
+});
+function blankRow(row){return !row||row.every(v=>v===null||v===undefined||String(v).trim()==='')}
+function progress(p,msg){$('progress').hidden=false;$('bar').style.width=p+'%';$('status').textContent=msg}
+$('merge').addEventListener('click',async()=>{
+ if(!workbook)return;
+ const start=+$('from').value,end=+$('to').value;
+ if(start>end){$('status').textContent='Please select a valid range.';return}
+ const selected=orderedNames.slice(start,end+1);
+ $('merge').disabled=true;
+ try{
+  const result=[];let maxCols=0,done=0;
+  for(let i=0;i<selected.length;i++){
+   const name=selected[i],sheet=workbook.Sheets[name];
+   let rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:'',raw:false});
+   rows=rows.filter(r=>!blankRow(r));
+   if($('header').value==='first'&&i>0&&rows.length)rows=rows.slice(1);
+   for(const row of rows)maxCols=Math.max(maxCols,row.length);
+   // Append each row directly to final array; do not create an additional all-sheets array.
+   for(const row of rows)result.push(row);
+   done++;
+   progress(Math.round(done/selected.length*85),`Processing ${done}/${selected.length}\nCurrent sheet: ${name}\nRows collected: ${result.length}`);
+   await new Promise(r=>setTimeout(r,0));
+  }
+  if(!result.length)throw Error('No data found in selected sheets.');
+  progress(92,'Creating Master worksheet...');
+  const ws=XLSX.utils.aoa_to_sheet(result);
+  const out=XLSX.utils.book_new();XLSX.utils.book_append_sheet(out,ws,'Master');
+  const base=$('file').files[0].name.replace(/\.(xlsx|xlsm|xls)$/i,'');
+  const outName=`${base}_Master_${selected[0]}_to_${selected[selected.length-1]}.xlsx`;
+  XLSX.writeFile(out,outName);
+  progress(100,`Done!\nSelected sheets: ${selected.length}\nRows in Master: ${result.length}\nColumns: ${maxCols}\nDownloaded: ${outName}`);
+ }catch(e){$('status').textContent='Error: '+e.message}
+ finally{$('merge').disabled=false}
+});
+$('reset').addEventListener('click',()=>{
+ workbook=null;orderedNames=[];$('file').value='';
+ for(const id of ['from','to']){$(id).innerHTML='<option>Load workbook first</option>';$(id).disabled=true}
+ $('merge').disabled=true;$('progress').hidden=true;$('bar').style.width='0';$('status').textContent='Choose a workbook to begin.';
+});
+</script></body></html>
